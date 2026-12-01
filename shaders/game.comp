@@ -1,0 +1,36 @@
+#version 460
+layout(local_size_x=1) in;
+struct Entity { vec4 p; uvec4 m; };
+layout(std430,binding=0) buffer World { Entity e[1024]; uint score,lives,wave,ready; float direction,cooldown,enemyClock,invulnerable,marchClock; } w;
+layout(push_constant) uniform Input { float dt,axis,fire,reset; } pc;
+void spawn(uint i,vec2 p,uint kind){w.e[i].p=vec4(p,0,0);w.e[i].m=uvec4(kind,1,0,0);}
+void bunkers(){for(uint b=0;b<4;b++)for(uint y=0;y<5;y++)for(uint x=0;x<9;x++){uint i=512+b*45+y*9+x;if((y==0&&(x==0||x==8))||(y>=3&&x>=3&&x<=5))continue;spawn(i,vec2(-.72+float(b)*.48+(float(x)-4.)*.021,.58+float(y)*.021),7);}}
+void burst(vec2 p){for(uint i=700;i<960;i++)if(w.e[i].m.y==0){spawn(i,p,8);w.e[i].p.zw=vec2(cos(float(i)*2.4),sin(float(i)*2.4))*.35;w.e[i].m.z=25; if(i%8==7)break;}}
+void hud(){for(uint i=960;i<1024;i++)w.e[i].m.y=0;uint n=w.score;for(uint j=0;j<8;j++){spawn(960+j,vec2(-.56-float(j)*.045,-.94),10+n%10);n/=10;}n=w.wave;for(uint j=0;j<4;j++){spawn(968+j,vec2(.92-float(j)*.045,-.94),10+n%10);n/=10;}for(uint j=0;j<w.lives;j++)spawn(972+j,vec2(-.12+float(j)*.075,-.94),9);if(w.lives==0){for(uint j=0;j<9;j++)spawn(980+j,vec2(-.36+float(j)*.09,0),6);}}
+void formation(){for(uint i=1;i<=55;i++)spawn(i,vec2(-.75+float((i-1)%11)*.15,-.70+float((i-1)/11)*.11),((i-1)/11==0u?4u:((i-1)/11<3u?3u:2u)));w.direction=1.;w.marchClock=0.;}
+void main(){
+ if(w.ready==0||pc.reset>0){for(uint i=0;i<1024;i++)w.e[i].m=uvec4(0);w.score=0;w.lives=3;w.wave=1;w.ready=1;w.cooldown=0;w.enemyClock=0;w.invulnerable=0;spawn(0,vec2(0,.85),1);formation();bunkers();} 
+ hud(); if(w.lives==0)return;
+ float dt=pc.dt;w.invulnerable=max(0.,w.invulnerable-dt);w.e[0].p.x=clamp(w.e[0].p.x+pc.axis*dt*1.3,-.92,.92);
+ w.cooldown-=dt;if(pc.fire>0&&w.cooldown<=0){for(uint i=56;i<120;i++)if(w.e[i].m.y==0){spawn(i,w.e[0].p.xy-vec2(0,.06),5);w.cooldown=.19;break;}}
+ uint alive=0;uint shooter=0;
+ for(uint i=1;i<=55;i++)if(w.e[i].m.y!=0){alive++;shooter=i;}
+ if(alive==0){w.wave++;formation();for(uint i=56;i<512;i++)w.e[i].m.y=0;return;}
+ // Approximate arcade cadence: a full formation takes 55 video ticks.
+ float interval=max(1./60.,float(alive)/60./(1.+.08*float(min(w.wave-1u,20u))));
+ w.marchClock+=dt;
+ while(w.marchClock>=interval){
+   w.marchClock-=interval;
+   bool edge=false;float stepX=w.direction*(2./112.);
+   for(uint i=1;i<=55;i++)if(w.e[i].m.y!=0 && abs(w.e[i].p.x+stepX)>.91)edge=true;
+   if(edge)w.direction=-w.direction;
+   for(uint i=1;i<=55;i++)if(w.e[i].m.y!=0){
+     if(edge)w.e[i].p.y+=8./128.;else w.e[i].p.x+=stepX;
+     w.e[i].m.z^=1u;
+     if(w.e[i].p.y>.76)w.lives=0;
+   }
+ }
+ w.enemyClock-=dt;if(w.enemyClock<=0){uint pick=1u+(uint(abs(w.e[shooter].p.x)*10000.)+w.score)%55u;for(uint j=0;j<55;j++){uint k=1u+(pick+j-1u)%55u;if(w.e[k].m.y!=0){shooter=k;break;}}for(uint i=120;i<512;i++)if(w.e[i].m.y==0){spawn(i,w.e[shooter].p.xy+vec2(0,.05),6);break;}w.enemyClock=max(.15,.8-.03*float(w.wave));}
+ for(uint i=56;i<512;i++)if(w.e[i].m.y!=0){w.e[i].p.y+=dt*(i<120?-2.0:.85);if(abs(w.e[i].p.y)>1.1){w.e[i].m.y=0;continue;}for(uint k=512;k<692;k++)if(w.e[k].m.y!=0&&all(lessThan(abs(w.e[i].p.xy-w.e[k].p.xy),vec2(.018,.025)))){w.e[k].m.y=0;w.e[i].m.y=0;break;}if(w.e[i].m.y==0)continue;if(i<120){for(uint j=1;j<=55;j++)if(w.e[j].m.y!=0&&all(lessThan(abs(w.e[i].p.xy-w.e[j].p.xy),vec2(.055,.045)))){burst(w.e[j].p.xy);w.e[j].m.y=0;w.e[i].m.y=0;w.score+=10u*(w.e[j].m.x-1u);break;}}else if(w.invulnerable<=0&&all(lessThan(abs(w.e[i].p.xy-w.e[0].p.xy),vec2(.07,.05)))){w.e[i].m.y=0;if(w.lives>0)w.lives--;w.invulnerable=1.2;}}
+ if(w.lives==0)w.e[0].m.y=0;hud();
+}
